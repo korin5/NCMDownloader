@@ -196,6 +196,57 @@ class NeteaseAPI:
         except (json.JSONDecodeError, KeyError) as e:
             raise APIException(f"解析响应数据失败: {e}")
     
+    def get_song_url_levels(self, song_ids: List[int], level: str, cookies: Dict[str, str]) -> Dict[int, Dict[str, Any]]:
+        """批量获取歌曲实际可播放的音质信息
+        
+        以最高音质发起请求时，服务端会按当前账号权限自动降级，
+        因此返回数据中的 level 即该账号实际可播放的最高音质。
+        
+        Args:
+            song_ids: 歌曲ID列表
+            level: 期望音质等级（传最高音质即可探测账号上限）
+            cookies: 用户cookies
+            
+        Returns:
+            以歌曲ID为键的字典，包含 level、br、type、playable
+        """
+        try:
+            config = APIConstants.DEFAULT_CONFIG.copy()
+            config["requestId"] = str(randrange(20000000, 30000000))
+            
+            payload = {
+                'ids': [int(i) for i in song_ids],
+                'level': level,
+                'encodeType': 'mp4' if level == 'dolby' else 'flac',
+                'header': json.dumps(config),
+            }
+            
+            if level == 'sky':
+                payload['immerseType'] = 'c51'
+            
+            params = self.crypto_utils.encrypt_params(APIConstants.SONG_URL_V1, payload)
+            response_text = self.http_client.post_request(APIConstants.SONG_URL_V1, params, cookies)
+            
+            result = json.loads(response_text)
+            if result.get('code') != 200:
+                raise APIException(f"获取歌曲音质失败: {result.get('message', '未知错误')}")
+            
+            levels = {}
+            for item in result.get('data', []):
+                song_id = item.get('id')
+                if song_id is None:
+                    continue
+                levels[int(song_id)] = {
+                    'level': item.get('level') or '',
+                    'br': item.get('br') or 0,
+                    'type': item.get('type') or '',
+                    'playable': bool(item.get('url')),
+                }
+            
+            return levels
+        except (json.JSONDecodeError, KeyError) as e:
+            raise APIException(f"解析音质响应失败: {e}")
+    
     def get_song_detail(self, song_id: int) -> Dict[str, Any]:
         """获取歌曲详细信息
         

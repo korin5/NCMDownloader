@@ -8,3 +8,10 @@ __pycache__
 *.pyc
 *.pyo
 *.pyd
+
+music_api.log
+cookie.txt
+待开发清单.md
+
+downloads
+cookie.txt

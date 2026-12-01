@@ -12,9 +12,10 @@ import logging
 import sys
 import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Any, Optional, Tuple
+from typing import Dict, Any, List, Optional, Tuple
 from urllib.parse import quote
 from flask import Flask, request, send_file, render_template, Response
 
@@ -75,6 +76,12 @@ class APIResponse:
 
 class MusicAPIService:
     """音乐API服务类"""
+
+    # 线性音质档位（从低到高），jymaster 探测返回的等级即账号可达上限
+    LINEAR_QUALITY_ORDER = ['standard', 'exhigh', 'lossless', 'hires', 'jymaster']
+    LEVEL_RANK = {'standard': 0, 'higher': 1, 'exhigh': 2, 'lossless': 3, 'hires': 4, 'jymaster': 5}
+    # 空间音频档位，需单独探测
+    SPATIAL_QUALITY_PROBES = ('sky', 'dolby')
     
     def __init__(self, config: APIConfig):
         self.config = config
@@ -177,6 +184,52 @@ class MusicAPIService:
         }
         return quality_names.get(quality, f"未知音质({quality})")
     
+    def _probe_play_qualities(self, song_ids: List[int], cookies: Dict[str, str]) -> Dict[str, Dict[int, Dict[str, Any]]]:
+        """并发探测歌曲各档位的实际可播放情况
+        
+        jymaster 请求返回的等级即当前账号/歌曲能达到的最高线性音质；
+        sky（沉浸环绕声）与 dolby（杜比全景声）为独立音效，需单独探测。
+        """
+        levels = ['jymaster', *self.SPATIAL_QUALITY_PROBES]
+        probes: Dict[str, Dict[int, Dict[str, Any]]] = {level: {} for level in levels}
+        
+        with ThreadPoolExecutor(max_workers=len(levels)) as pool:
+            futures = {
+                level: pool.submit(self.netease_api.get_song_url_levels, song_ids, level, cookies)
+                for level in levels
+            }
+            for level, future in futures.items():
+                try:
+                    probes[level] = future.result()
+                except Exception as e:
+                    self.logger.warning(f"探测音质 {level} 失败: {e}")
+        
+        return probes
+    
+    def _build_play_qualities(self, song_id: int, probes: Dict[str, Dict[int, Dict[str, Any]]]) -> Tuple[str, List[str]]:
+        """根据探测结果生成歌曲当前账号可下载的音质列表
+        
+        Returns:
+            (最高线性音质, 账号可用音质列表)
+        """
+        cap = probes.get('jymaster', {}).get(int(song_id)) or {}
+        max_level = (cap.get('level') or '') if cap.get('playable') else ''
+        
+        qualities: List[str] = []
+        if max_level in self.LEVEL_RANK:
+            cap_rank = self.LEVEL_RANK[max_level]
+            qualities = [
+                level for level in self.LINEAR_QUALITY_ORDER
+                if self.LEVEL_RANK[level] <= cap_rank
+            ]
+        
+        for level in self.SPATIAL_QUALITY_PROBES:
+            info = probes.get(level, {}).get(int(song_id)) or {}
+            if info.get('playable') and info.get('level') == level:
+                qualities.append(level)
+        
+        return max_level, qualities
+    
     def _validate_request_params(self, required_params: Dict[str, Any]) -> Optional[Tuple[Dict[str, Any], int]]:
         """验证请求参数"""
         for param_name, param_value in required_params.items():
@@ -250,7 +303,13 @@ def handle_internal_error(e):
 
 @app.route('/')
 def index() -> str:
-    """首页路由"""
+    """首页路由（极简搜索页）"""
+    return render_template('search.html')
+
+
+@app.route('/old')
+def old_index() -> str:
+    """旧版主页路由"""
     return render_template('index.html')
 
 
@@ -407,12 +466,21 @@ def search_music_api():
         cookies = api_service._get_cookies()
         result = search_music(keyword, cookies, limit)
         
+        # 并发探测当前账号实际可播放的音质档位（服务端会按权限自动降级）
+        probes = {}
+        if result:
+            probes = api_service._probe_play_qualities([song['id'] for song in result], cookies)
+        
         # search_music返回的是歌曲列表，需要包装成前端期望的格式
         if result:
             for song in result:
                 # 添加艺术家字符串（如果需要）
                 if 'artists' in song:
                     song['artist_string'] = song['artists']
+                # 仅保留当前账号实际可播放的音质
+                play_quality, playable_qualities = api_service._build_play_qualities(song['id'], probes)
+                song['play_quality'] = play_quality
+                song['qualities'] = playable_qualities
         
         return APIResponse.success(result, "搜索完成")
         
@@ -493,6 +561,8 @@ def download_music_api():
         music_id = data.get('id')
         quality = data.get('quality', 'lossless')
         return_format = data.get('format', 'file')  # file 或 json
+        # 严格模式：要求实际返回音质必须与请求一致（前端音质按钮使用）
+        strict = str(data.get('strict', '')).lower() in ('1', 'true', 'yes')
         
         # 参数验证
         validation_error = api_service._validate_request_params({'music_id': music_id})
@@ -525,6 +595,15 @@ def download_music_api():
         song_data = song_info['songs'][0]
         url_data = url_info['data'][0]
         
+        # 严格校验：账号不支持该音质时返回明确提示，避免下载到降级文件
+        actual_level = url_data.get('level') or ''
+        if strict and actual_level != quality:
+            actual_name = api_service._get_quality_display_name(actual_level) if actual_level else '不可播放'
+            return APIResponse.error(
+                f"当前账号暂不支持「{api_service._get_quality_display_name(quality)}」，实际可获取：{actual_name}",
+                409
+            )
+        
         music_info = {
             'id': music_id,
             'name': song_data['name'],
@@ -537,9 +616,10 @@ def download_music_api():
             'download_url': url_data['url']
         }
         
-        # 生成安全文件名
-        safe_name = f"{music_info['name']} [{quality}]"
-        safe_name = ''.join(c for c in safe_name if c not in r'<>:"/\|?*')
+        # 生成安全文件名（浏览器保存时使用歌曲名本身）
+        safe_name = ''.join(c for c in music_info['name'] if c not in r'<>:"/\|?*').strip(' .')
+        if not safe_name:
+            safe_name = f"music_{music_id}"
         filename = f"{safe_name}.{music_info['file_type']}"
         
         file_path = api_service.downloads_path / filename
