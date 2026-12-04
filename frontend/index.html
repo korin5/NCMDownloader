@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>网易云音乐 - 歌曲下载</title>
+    <script>
+        (function () {
+            try {
+                var saved = localStorage.getItem('netease-theme');
+                var dark = saved ? saved === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+                if (dark) document.documentElement.classList.add('dark');
+            } catch (e) { }
+        })();
+    </script>
+    <style>
+        html {
+            background-color: #f6f7f9;
+            color-scheme: light;
+        }
+        html.dark {
+            background-color: #202124;
+            color-scheme: dark;
+        }
+    </style>
+</head>
+<body class="min-h-screen bg-app-light text-app-text antialiased selection:bg-brand/15 dark:bg-app-dark dark:text-app-text-dark">
+    <div id="app"></div>
+    <script type="module" src="/src/main.js"></script>
+</body>
+</html>

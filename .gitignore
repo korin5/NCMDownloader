@@ -1,17 +1,17 @@
-.idea
-.vscode
+.idea/
+.vscode/
 
-venv
-.venv
+venv/
+.venv/
 
-__pycache__
+__pycache__/
 *.pyc
 *.pyo
 *.pyd
 
-music_api.log
-cookie.txt
+*.log
 待开发清单.md
+instance/
 
-downloads
-cookie.txt
+downloads/
+node_modules/
