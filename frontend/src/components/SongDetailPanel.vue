@@ -21,9 +21,22 @@ const props = defineProps({
 defineEmits(['close']);
 
 const coverError = ref(false);
+const coverDownloading = ref(false);
 
 const coverUrl = computed(() => {
     return props.song.picUrl ? props.song.picUrl.replace(/^http:\/\//, 'https://') : '';
+});
+
+// 下载时尽量获取原图：去掉 CDN 的缩略参数（如 ?param=300y300）
+const coverDownloadUrl = computed(() => {
+    if (!coverUrl.value) return '';
+    try {
+        const url = new URL(coverUrl.value);
+        url.searchParams.delete('param');
+        return url.toString();
+    } catch (e) {
+        return coverUrl.value;
+    }
 });
 
 const aliasText = computed(() => getAliasText(props.song));
@@ -54,6 +67,52 @@ watch(() => props.song?.picUrl, () => {
 function onCoverError() {
     coverError.value = true;
 }
+
+function sanitizeFilename(name) {
+    return String(name || '')
+        .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '')
+        .trim()
+        .replace(/[. ]+$/g, '');
+}
+
+function coverExtension(blob) {
+    const type = (blob.type || '').toLowerCase();
+    if (type.includes('png')) return 'png';
+    if (type.includes('webp')) return 'webp';
+    if (type.includes('gif')) return 'gif';
+    return 'jpg';
+}
+
+async function downloadCover() {
+    const url = coverDownloadUrl.value;
+    if (!url || coverDownloading.value) return;
+
+    coverDownloading.value = true;
+    try {
+        const response = await fetch(url);
+        if (!response.ok) {
+            throw new Error('封面下载失败，请重试');
+        }
+
+        const blob = await response.blob();
+        const base = sanitizeFilename(
+            [props.song.name, props.song.artists].filter(Boolean).join(' - ')
+        ) || 'cover';
+        const objectUrl = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+
+        link.href = objectUrl;
+        link.download = `${base} 封面.${coverExtension(blob)}`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(objectUrl);
+    } catch (e) {
+        alert(e.message || '封面下载失败，请重试');
+    } finally {
+        coverDownloading.value = false;
+    }
+}
 </script>
 
 <template>
@@ -71,9 +130,24 @@ function onCoverError() {
             </button>
         </div>
 
-        <div class="mt-4 aspect-square w-full shrink-0 overflow-hidden rounded-xl bg-app-border dark:bg-app-border-dark">
+        <div class="relative mt-4 aspect-square w-full shrink-0 overflow-hidden rounded-xl bg-app-border dark:bg-app-border-dark">
             <img v-if="coverUrl && !coverError" :src="coverUrl" alt=""
                  class="h-full w-full object-cover" @error="onCoverError">
+            <button v-if="coverUrl && !coverError" type="button"
+                    data-action="download-cover"
+                    class="absolute bottom-2 right-2 flex size-[54px] items-center justify-center rounded-full bg-brand text-white shadow-sm transition-colors hover:bg-brand-strong focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-default disabled:opacity-60 dark:bg-brand-dark dark:hover:bg-brand"
+                    title="下载封面"
+                    :aria-label="coverDownloading ? '封面下载中' : '下载封面'"
+                    :disabled="coverDownloading"
+                    @click.stop="downloadCover">
+                <span v-if="coverDownloading"
+                      class="inline-block size-6 animate-spin rounded-full border-2 border-white/35 border-t-white"></span>
+                <svg v-else viewBox="0 0 24 24" width="27" height="27" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 4v11"></path>
+                    <path d="m7 12 5 5 5-5"></path>
+                    <path d="M5 20h14"></path>
+                </svg>
+            </button>
         </div>
 
         <h3 class="mt-4 shrink-0 break-words text-xl font-semibold text-app-text dark:text-app-text-dark">

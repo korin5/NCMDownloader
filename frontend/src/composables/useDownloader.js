@@ -1,4 +1,6 @@
 import { reactive } from 'vue';
+import { QUALITY_LABEL } from '../qualities';
+import { writeAudioTags } from '../audioTags';
 
 const state = reactive({
     keys: {}
@@ -6,6 +8,13 @@ const state = reactive({
 
 function keyOf(song, quality) {
     return `${song.id}:${quality}`;
+}
+
+function sanitizeFilename(name) {
+    return String(name || '')
+        .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '')
+        .trim()
+        .replace(/[. ]+$/g, '');
 }
 
 export function useDownloader() {
@@ -16,39 +25,67 @@ export function useDownloader() {
         state.keys[key] = true;
 
         try {
-            const response = await fetch('/Download', {
+            // 只向后端解析直链，音频由浏览器直接从 CDN 下载
+            const response = await fetch('/Song_V1', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
                 body: new URLSearchParams({
-                    id: String(song.id),
-                    quality,
-                    strict: '1'
+                    url: String(song.id),
+                    level: quality,
+                    type: 'url'
                 })
             });
 
-            if (!response.ok) {
-                let message = '';
-                try {
-                    const data = await response.json();
-                    message = data.message || '';
-                } catch (e) {
-                    // 非 JSON 错误响应
-                }
-                throw new Error(message || '下载失败，请重试');
+            let data = null;
+            try {
+                data = await response.json();
+            } catch (e) {
+                // 非 JSON 错误响应
             }
 
-            const blob = await response.blob();
-            const encodedFilename = response.headers.get('X-Download-Filename');
-            const filename = encodedFilename ? decodeURIComponent(encodedFilename) : 'music.flac';
-            const url = URL.createObjectURL(blob);
+            if (!response.ok || !data || data.success === false) {
+                throw new Error((data && data.message) || '下载失败，请重试');
+            }
+
+            const info = data.data || {};
+            if (!info.url) {
+                throw new Error('无法获取下载链接，可能是版权限制或音质不支持');
+            }
+
+            // 后端发生降级时提示，保持与严格模式一致的行为
+            if (info.level && info.level !== quality) {
+                const actual = info.quality_name || QUALITY_LABEL[info.level] || info.level;
+                throw new Error(`当前账号暂不支持「${QUALITY_LABEL[quality] || quality}」，实际可获取：${actual}`);
+            }
+
+            const fileResponse = await fetch(info.url);
+            if (!fileResponse.ok) {
+                throw new Error('音频下载失败，请重试');
+            }
+
+            const rawBlob = await fileResponse.blob();
+            const extension = info.type || 'mp3';
+
+            // 在内存中补写曲名/歌手/专辑/封面标签，失败则保留原始文件
+            let blob = rawBlob;
+            try {
+                blob = await writeAudioTags(rawBlob, extension, song);
+            } catch (e) {
+                blob = rawBlob;
+            }
+
+            const base = sanitizeFilename(
+                [song.name, song.artists].filter(Boolean).join(' - ')
+            ) || `music_${song.id}`;
+            const objectUrl = URL.createObjectURL(blob);
             const link = document.createElement('a');
 
-            link.href = url;
-            link.download = filename;
+            link.href = objectUrl;
+            link.download = `${base}.${extension}`;
             document.body.appendChild(link);
             link.click();
             link.remove();
-            URL.revokeObjectURL(url);
+            URL.revokeObjectURL(objectUrl);
         } catch (e) {
             alert(e.message || '下载失败，请重试');
         } finally {
