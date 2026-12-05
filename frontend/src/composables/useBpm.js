@@ -1,5 +1,6 @@
 import { reactive } from 'vue';
 import { fetchSongUrl } from '../api';
+import { toSecureUrl } from '../url';
 import { getBpmInfo } from '../bpm';
 
 const CACHE_PREFIX = 'netease-audio:v3:';
@@ -153,7 +154,7 @@ export function useBpm() {
                 throw new Error('无法获取音频地址');
             }
 
-            const audioUrl = urlData.url.replace(/^http:/, 'https:');
+            const audioUrl = toSecureUrl(urlData.url);
             const response = await fetch(audioUrl);
             if (!response.ok) {
                 throw new Error(`音频下载失败（${response.status}）`);

@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { parseLyric } from '../lyrics';
 import { getAliasText } from '../song';
+import { toSecureUrl } from '../url';
 
 const props = defineProps({
     song: { type: Object, required: true },
@@ -24,7 +25,7 @@ const coverError = ref(false);
 const coverDownloading = ref(false);
 
 const coverUrl = computed(() => {
-    return props.song.picUrl ? props.song.picUrl.replace(/^http:\/\//, 'https://') : '';
+    return toSecureUrl(props.song.picUrl);
 });
 
 // 下载时尽量获取原图：去掉 CDN 的缩略参数（如 ?param=300y300）

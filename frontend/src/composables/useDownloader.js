@@ -1,6 +1,7 @@
 import { reactive } from 'vue';
 import { QUALITY_LABEL } from '../qualities';
 import { writeAudioTags } from '../audioTags';
+import { isSecurePage, toSecureUrl } from '../url';
 
 const state = reactive({
     keys: {}
@@ -58,12 +59,14 @@ export function useDownloader() {
                 throw new Error(`当前账号暂不支持「${QUALITY_LABEL[quality] || quality}」，实际可获取：${actual}`);
             }
 
-            const playUrl = String(info.url).replace(/^http:\/\//, 'https://');
+            // 直链通常是 http，HTTPS 页面下会被浏览器按混合内容拦截，优先升级为 HTTPS
+            const playUrl = toSecureUrl(info.url);
             let fileResponse;
             try {
                 fileResponse = await fetch(playUrl);
             } catch (e) {
-                if (playUrl === info.url) throw e;
+                // HTTPS 页面下不要回退到 HTTP，否则只会产生 mixed-content 拦截
+                if (playUrl === info.url || isSecurePage()) throw e;
                 fileResponse = await fetch(info.url);
             }
             if (!fileResponse.ok) {

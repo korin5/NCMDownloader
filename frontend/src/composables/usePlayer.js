@@ -1,5 +1,6 @@
 import { computed, reactive } from 'vue';
 import { fetchSongUrl } from '../api';
+import { toSecureUrl } from '../url';
 
 const PLAYBACK_LEVEL = 'exhigh';
 
@@ -55,7 +56,7 @@ async function playCurrent(song, token) {
     }
 
     const el = ensureAudio();
-    el.src = data.url;
+    el.src = toSecureUrl(data.url);
     await el.play();
 
     if (token !== playSeq) {

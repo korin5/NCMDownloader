@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue';
 import { QUALITY_LABEL } from '../qualities';
 import { getAliasText } from '../song';
+import { toSecureUrl } from '../url';
 import SongProgress from './SongProgress.vue';
 
 const props = defineProps({
@@ -18,7 +19,7 @@ const emit = defineEmits(['play', 'seek', 'download', 'select']);
 const coverError = ref(false);
 
 const coverUrl = computed(() => {
-    return props.song.picUrl ? props.song.picUrl.replace(/^http:\/\//, 'https://') : '';
+    return toSecureUrl(props.song.picUrl);
 });
 
 const artistText = computed(() => {

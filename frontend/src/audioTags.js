@@ -2,6 +2,8 @@
 // 只做 Blob 切片拼接，不复制整段音频，避免大文件占用额外内存。
 // MP3 使用 ID3v2.3 + UTF-16：Windows 资源管理器的属性/缩略图只可靠支持 v2.3。
 
+import { toSecureUrl } from './url';
+
 const encoder = new TextEncoder();
 
 function bytes(...values) {
@@ -240,7 +242,7 @@ async function fetchCover(song) {
     const raw = song && song.picUrl;
     if (!raw) return null;
 
-    let url = raw.replace(/^http:\/\//, 'https://');
+    let url = toSecureUrl(raw);
     try {
         const parsed = new URL(url);
         parsed.searchParams.delete('param'); // 尽量取原图

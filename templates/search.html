@@ -15,10 +15,10 @@
             color-scheme: dark;
         }
     </style>
-    <link rel="stylesheet" href="{{ url_for('static', filename='dist/assets/app.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='dist/assets/app.css') }}{% if asset_version %}?v={{ asset_version }}{% endif %}">
 </head>
 <body class="min-h-screen bg-app-light text-app-text antialiased selection:bg-brand/15 dark:bg-app-dark dark:text-app-text-dark">
     <div id="app"></div>
-    <script type="module" src="{{ url_for('static', filename='dist/assets/app.js') }}"></script>
+    <script type="module" src="{{ url_for('static', filename='dist/assets/app.js') }}{% if asset_version %}?v={{ asset_version }}{% endif %}"></script>
 </body>
 </html>

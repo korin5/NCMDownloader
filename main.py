@@ -280,7 +280,12 @@ def handle_internal_error(e):
 
 @app.route('/')
 def index() -> str:
-    return render_template('search.html')
+    asset_js = Path(app.static_folder) / 'dist' / 'assets' / 'app.js'
+    try:
+        asset_version = str(int(asset_js.stat().st_mtime))
+    except OSError:
+        asset_version = ''
+    return render_template('search.html', asset_version=asset_version)
 
 
 def _build_login_qr_data_url(unikey: str) -> str:
