@@ -58,7 +58,14 @@ export function useDownloader() {
                 throw new Error(`当前账号暂不支持「${QUALITY_LABEL[quality] || quality}」，实际可获取：${actual}`);
             }
 
-            const fileResponse = await fetch(info.url);
+            const playUrl = String(info.url).replace(/^http:\/\//, 'https://');
+            let fileResponse;
+            try {
+                fileResponse = await fetch(playUrl);
+            } catch (e) {
+                if (playUrl === info.url) throw e;
+                fileResponse = await fetch(info.url);
+            }
             if (!fileResponse.ok) {
                 throw new Error('音频下载失败，请重试');
             }
@@ -87,7 +94,10 @@ export function useDownloader() {
             link.remove();
             URL.revokeObjectURL(objectUrl);
         } catch (e) {
-            alert(e.message || '下载失败，请重试');
+            const message = e && e.message === 'Failed to fetch'
+                ? '网络请求失败：可能是网络/CDN 被拦截，或 HTTPS 页面加载 HTTP 资源被浏览器阻止'
+                : (e && e.message) || '下载失败，请重试';
+            alert(message);
         } finally {
             state.keys[key] = false;
         }
