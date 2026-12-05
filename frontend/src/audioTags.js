@@ -1,5 +1,6 @@
-// 在内存中为音频 Blob 写入元数据标签（MP3: ID3v2.4，FLAC: Vorbis Comment + PICTURE）。
+// 在内存中为音频 Blob 写入元数据标签（MP3: ID3v2.3，FLAC: Vorbis Comment + PICTURE）。
 // 只做 Blob 切片拼接，不复制整段音频，避免大文件占用额外内存。
+// MP3 使用 ID3v2.3 + UTF-16：Windows 资源管理器的属性/缩略图只可靠支持 v2.3。
 
 const encoder = new TextEncoder();
 
@@ -30,28 +31,50 @@ function uint32le(value) {
     return bytes(value & 0xff, (value >>> 8) & 0xff, (value >>> 16) & 0xff, (value >>> 24) & 0xff);
 }
 
-// ID3v2.4 同步安全整数（每字节最高位为 0）
+// 标签头大小使用同步安全整数（v2.3/v2.4 均为每字节最高位为 0）
 function synchsafe(value) {
     return bytes((value >>> 21) & 0x7f, (value >>> 14) & 0x7f, (value >>> 7) & 0x7f, value & 0x7f);
+}
+
+// ID3v2.3 文本编码 0x01：带 BOM 的 UTF-16LE
+function utf16leWithBom(text) {
+    const out = new Uint8Array(2 + text.length * 2);
+    out[0] = 0xff;
+    out[1] = 0xfe;
+    for (let i = 0; i < text.length; i += 1) {
+        const code = text.charCodeAt(i);
+        out[2 + i * 2] = code & 0xff;
+        out[3 + i * 2] = (code >> 8) & 0xff;
+    }
+    return out;
+}
+
+// 规范化封面 MIME，CDN 常返回非标准的 image/jpg
+function normalizeImageMime(mime) {
+    const value = String(mime || '').toLowerCase();
+    if (value.includes('png')) return 'image/png';
+    if (value.includes('webp')) return 'image/webp';
+    if (value.includes('gif')) return 'image/gif';
+    return 'image/jpeg';
 }
 
 /* ---------------- ID3v2（MP3） ---------------- */
 
 function id3TextFrame(id, text) {
-    const body = concat([bytes(0x03), encoder.encode(text)]); // 0x03 = UTF-8
-    return concat([encoder.encode(id), synchsafe(body.length), bytes(0, 0), body]);
+    const body = concat([bytes(0x01), utf16leWithBom(text)]);
+    return concat([encoder.encode(id), uint32be(body.length), bytes(0, 0), body]);
 }
 
 function id3ApicFrame(image, mime) {
     const body = concat([
-        bytes(0x03),
-        encoder.encode(mime || 'image/jpeg'),
+        bytes(0x00), // 描述与 MIME 使用 ISO-8859-1
+        encoder.encode(normalizeImageMime(mime)),
         bytes(0),
         bytes(0x03), // 图片类型：封面（front cover）
         bytes(0), // 空描述
         image
     ]);
-    return concat([encoder.encode('APIC'), synchsafe(body.length), bytes(0, 0), body]);
+    return concat([encoder.encode('APIC'), uint32be(body.length), bytes(0, 0), body]);
 }
 
 function buildId3v2(meta) {
@@ -64,7 +87,7 @@ function buildId3v2(meta) {
     }
 
     const frameData = concat(frames);
-    return concat([encoder.encode('ID3'), bytes(4, 0, 0), synchsafe(frameData.length), frameData]);
+    return concat([encoder.encode('ID3'), bytes(3, 0, 0), synchsafe(frameData.length), frameData]);
 }
 
 async function addMp3Tags(blob, meta) {
@@ -102,7 +125,7 @@ function buildVorbisComment(meta) {
 }
 
 function buildFlacPicture(meta) {
-    const mime = encoder.encode(meta.coverMime || 'image/jpeg');
+    const mime = encoder.encode(normalizeImageMime(meta.coverMime));
     const description = encoder.encode('');
     const width = meta.coverWidth || 0;
     const height = meta.coverHeight || 0;
@@ -248,10 +271,11 @@ export async function writeAudioTags(blob, type, song) {
     if (extension !== 'mp3' && extension !== 'flac') return blob;
 
     const cover = await fetchCover(song);
+    const cleanText = (value) => String(value || '').replace(/\ufeff/g, '').trim();
     const meta = {
-        title: String((song && song.name) || '').trim(),
-        artist: String((song && song.artists) || '').trim(),
-        album: String((song && song.album) || '').trim(),
+        title: cleanText(song && song.name),
+        artist: cleanText(song && song.artists),
+        album: cleanText(song && song.album),
         coverBytes: cover ? cover.coverBytes : null,
         coverMime: cover ? cover.coverMime : '',
         coverWidth: cover ? cover.coverWidth : 0,
